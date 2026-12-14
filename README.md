@@ -53,12 +53,20 @@ Locator-taking tools accept `{ ref, text, label, selector }` — refs come from 
 - **Interaction**: `click`, `fill`, `fill_form`, `select_option`, `press`, `type`, `hover`, `scroll`
 - **Capture**: `get_toasts`, `wait_for_toast`, `get_console`, `get_network`
 - **Navigation**: `navigate`, `go_back`, `go_forward`, `reload`, `wait_for_navigation`, `wait_for_selector`
-- **Tabs**: `list_tabs`, `select_tab`, `new_tab`, `close_tab`
+- **Tabs**: `list_tabs`, `list_profiles`, `select_tab`, `new_tab`, `close_tab`
 - **Debug**: `pause`, `resume`, `inject_script`, `evaluate`
 - **Flows**: `start_recording`, `stop_recording`, `recording_status`, `run_script`, `assert`
 - **Cookies**: `get_cookies`, `set_cookies`
 - **Extensions**: `load_extension`, `list_extensions`, `reload_extension`, `extension_errors`, `extension_logs`, `extension_evaluate`, `extension_storage`, `open_extension_page`, `extension_activate`, `extension_manifest`
 - **Health**: `ping`, `get_active_tab`, `launch_chrome`
+
+#### Chrome profiles
+
+When the Chrome you are driving has more than one profile, every tab in `list_tabs` (and `get_active_tab`) carries `profile` (the profile directory, e.g. `Default`, `Profile 1`) and `profile_name` (the name in Chrome's profile menu); incognito tabs add `incognito: true`. `list_profiles` shows every profile in the user data dir, including ones with no window open.
+
+`new_tab { url, profile }` opens the tab in that profile, by directory, display name or account email; a profile with no window gets one. Without `profile`, a new tab opens in the same profile as the active tab. Add `incognito: true` to open it in that profile's incognito session instead. `select_tab { profile, url_contains }` narrows the match to one profile.
+
+CDP does not expose profiles, so chrome-mcp identifies each one once per connection by briefly opening and closing a `chrome://version` tab in it. The extension tools still act on whichever profile Chrome considers current (the one whose window was focused last).
 
 #### Working on a Chrome extension
 

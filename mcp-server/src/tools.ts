@@ -67,19 +67,21 @@ import {
   claimActivePage,
   dialogsSince,
   getActivePage,
-  getBrowser,
+  getActivePageIfReady,
   getCdpPort,
   getUnresponsiveTabs,
   health,
   launchChrome,
   listPages,
   withTimeout,
+  selectPage,
   selectPageByIndex,
   selectPageByUrlSubstring,
   setActivePage,
   targetIdFor,
   whoamiActiveTab,
 } from "./browser.js";
+import { listProfiles, openTab, profilesForPages, resolveProfile, type TabProfile } from "./profiles.js";
 import { formatOwner, listFreshLocks } from "./tab-lock.js";
 import {
   activateExtension,
@@ -1454,10 +1456,15 @@ export const tools: Tool[] = [
   // ---- Tab control -------------------------------------------------------
   {
     name: "list_tabs",
-    description: "List open tabs with their lock status. Each tab shows {index, url, title, locked_by} where locked_by names the chrome-mcp session that owns it (if any).",
+    description:
+      "List open tabs with their lock status and Chrome profile. Each tab shows {index, url, title, locked_by, profile, profile_name} where locked_by names the chrome-mcp session that owns it (if any), " +
+      "profile is the Chrome profile directory the tab belongs to (\"Default\", \"Profile 1\" — pass it to new_tab / select_tab) and profile_name is that profile's name in Chrome's profile menu. " +
+      "Incognito tabs carry incognito:true. The first call per profile briefly opens and closes a chrome://version tab to identify it.",
     schema: z.object({}),
     handler: async () => {
       const pages = await listPages();
+      // Never let profile detection cost the listing itself.
+      const profiles = await profilesForPages(pages).catch(() => new Map<Page, TabProfile>());
       const locks = listFreshLocks();
       const port = getCdpPort();
       // Map page → targetId via CDP so we can correlate to lock entries.
@@ -1475,6 +1482,7 @@ export const tools: Tool[] = [
             // one tab's title stall the whole listing (issue #54).
             title: await withTimeout(p.title(), 3_000, "title").catch(() => ""),
             locked_by: lock ? formatOwner(lock) : null,
+            ...(profiles.get(p) ?? {}),
           };
         }),
       );
@@ -1503,18 +1511,36 @@ export const tools: Tool[] = [
       "Report the tab this session is currently bound to and whether THIS session owns it — a whoami for tab ownership. " +
       "Returns { session_id, has_active_tab, url, title, owner, mine }. When sharing one Chrome across sessions, call this to assert you're still on your own tab before acting; `mine:false` means another session owns the active tab (use select_tab/take_tab to claim one). Read-only: never launches Chrome or claims a tab.",
     schema: z.object({}),
-    handler: async () => json(await whoamiActiveTab()),
+    handler: async () => {
+      const who = await whoamiActiveTab();
+      const page = getActivePageIfReady();
+      const profile = page ? (await profilesForPages([page]).catch(() => null))?.get(page) : undefined;
+      return json({ ...who, ...(profile ?? {}) });
+    },
+  },
+  {
+    name: "list_profiles",
+    description:
+      "List the Chrome profiles in the connected browser's user data dir: {directory, name, email?, open_tabs, incognito_tabs?, last_used?}. " +
+      "`directory` is the id to pass as `profile` to new_tab / select_tab (name or email work too). open_tabs:0 means the profile has no window open — new_tab { profile } will open one. " +
+      "last_used marks the profile whose window was focused most recently. Read-only apart from briefly opening a chrome://version tab to identify each open profile.",
+    schema: z.object({}),
+    handler: async () => json(await listProfiles()),
   },
   {
     name: "select_tab",
     description:
-      "Make a tab active. Provide index (from list_tabs) or url_contains (substring). " +
+      "Make a tab active. Provide index (from list_tabs) or url_contains (substring); add `profile` to match only tabs in that Chrome profile (alone, it picks that profile's first tab). " +
       "Fails if another chrome-mcp session owns the tab — pass `force: true` to take over a stale/idle owner. " +
       "An owner that's actively heartbeating (within ~15s) is *protected*: a plain `force: true` will be refused. " +
       "Pass `force_break_active: true` only when you've coordinated with the user to interrupt the other session.",
     schema: z.object({
       index: z.number().int().optional(),
       url_contains: z.string().optional(),
+      profile: z
+        .string()
+        .optional()
+        .describe("Only match tabs in this Chrome profile: directory (\"Profile 1\"), display name or account email, as shown by list_profiles. Ignored when index is given."),
       force: z.boolean().default(false),
       force_break_active: z
         .boolean()
@@ -1522,16 +1548,31 @@ export const tools: Tool[] = [
         .describe("Yank the tab from another session that's actively heartbeating. Use only with explicit user permission — bypassing the active-protection grace period otherwise causes ping-pong stealing."),
     }),
     handler: async (args) => {
-      const { index, url_contains, force, force_break_active } = args as {
+      const { index, url_contains, profile, force, force_break_active } = args as {
         index?: number;
         url_contains?: string;
+        profile?: string;
         force: boolean;
         force_break_active: boolean;
       };
       const f: boolean | "break_active" = force_break_active ? "break_active" : force;
       let page: Page;
       if (typeof index === "number") page = await selectPageByIndex(index, f);
-      else if (url_contains) page = await selectPageByUrlSubstring(url_contains, f);
+      else if (profile) {
+        const directory = await resolveProfile(profile);
+        const pages = await listPages();
+        const profiles = await profilesForPages(pages);
+        const found = pages.find((p) => {
+          const tab = profiles.get(p);
+          return tab?.profile === directory && !tab.incognito && (!url_contains || p.url().includes(url_contains));
+        });
+        if (!found) {
+          throw new Error(
+            `No tab in profile "${directory}"` + (url_contains ? ` whose URL contains "${url_contains}"` : "") + `. Open one with new_tab { profile }.`,
+          );
+        }
+        page = await selectPage(found, f);
+      } else if (url_contains) page = await selectPageByUrlSubstring(url_contains, f);
       else throw new Error("Provide either 'index' or 'url_contains'");
       return text(`Active tab: ${page.url()}`);
     },
@@ -1556,17 +1597,29 @@ export const tools: Tool[] = [
   },
   {
     name: "new_tab",
-    description: "Open a new tab (optionally navigating to a URL). Becomes active.",
-    schema: z.object({ url: z.string().url().optional() }),
+    description:
+      "Open a new tab (optionally navigating to a URL). Becomes active. " +
+      "Pass `profile` to open it in a specific Chrome profile (see list_profiles); a profile with no window open gets one. " +
+      "Without `profile` the tab opens in the same profile as the current active tab. " +
+      "`incognito: true` opens it in that profile's incognito session instead (a new incognito window if none is open); incognito tabs share cookies with each other but not with the regular profile.",
+    schema: z.object({
+      url: z.string().url().optional(),
+      profile: z
+        .string()
+        .optional()
+        .describe("Chrome profile to open the tab in: directory (\"Default\", \"Profile 1\"), display name or account email, as shown by list_profiles."),
+      incognito: z.boolean().default(false).describe("Open the tab in an incognito window of the chosen (or active tab's) profile."),
+    }),
     handler: async (args) => {
-      const { url } = args as { url?: string };
-      const b = await getBrowser();
-      const page = await b.newPage();
-      if (url) await page.goto(url, { waitUntil: "domcontentloaded" });
+      const { url, profile, incognito } = args as { url?: string; profile?: string; incognito: boolean };
+      const opened = await openTab({ profile, url, incognito });
+      const page = opened.page;
       setActivePage(page);
       await page.bringToFront();
       await claimActivePage();
-      return text(`Opened ${page.url()}`);
+      const p = opened.profile;
+      const where = p ? ` in profile "${p.profile}"${p.profile_name && p.profile_name !== p.profile ? ` (${p.profile_name})` : ""}${p.incognito ? ", incognito" : ""}` : "";
+      return text(`Opened ${page.url()}${where}`);
     },
   },
   {

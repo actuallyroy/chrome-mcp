@@ -65,6 +65,7 @@
 - extension_manifest
 - extension_activate
 - list_tabs
+- list_profiles
 - select_tab
 - new_tab
 - close_tab

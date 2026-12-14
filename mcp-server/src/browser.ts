@@ -650,27 +650,27 @@ export async function whoamiActiveTab(): Promise<{
   };
 }
 
-export async function selectPageByIndex(index: number, force: boolean | "break_active" = false): Promise<Page> {
-  const pages = await listPages();
-  if (index < 0 || index >= pages.length) {
-    throw new Error(`Tab index ${index} out of range (have ${pages.length} tabs)`);
-  }
-  activePage = pages[index];
+export async function selectPage(page: Page, force: boolean | "break_active" = false): Promise<Page> {
+  activePage = page;
   await activePage.bringToFront();
   await ensureInstrumentation(activePage);
   await claimPage(activePage, force);
   return activePage;
 }
 
+export async function selectPageByIndex(index: number, force: boolean | "break_active" = false): Promise<Page> {
+  const pages = await listPages();
+  if (index < 0 || index >= pages.length) {
+    throw new Error(`Tab index ${index} out of range (have ${pages.length} tabs)`);
+  }
+  return selectPage(pages[index], force);
+}
+
 export async function selectPageByUrlSubstring(match: string, force: boolean | "break_active" = false): Promise<Page> {
   const pages = await listPages();
   const found = pages.find((p) => p.url().includes(match));
   if (!found) throw new Error(`No tab whose URL contains "${match}"`);
-  activePage = found;
-  await activePage.bringToFront();
-  await ensureInstrumentation(activePage);
-  await claimPage(activePage, force);
-  return activePage;
+  return selectPage(found, force);
 }
 
 export function setActivePage(page: Page) {
