@@ -29,6 +29,8 @@ Requires Node ≥18.
 
 The dedicated profile coexists with your normal Chrome — we never touch your main profile.
 
+To make the two easy to tell apart, the chrome-mcp window is launched with an orange colour theme. Set `CHROME_MCP_THEME_COLOR` to `"r,g,b"` or `"#rrggbb"` for another colour, or to `off` to keep the profile's own theme. The theme is applied at launch, so a Chrome that is already running picks it up on its next start. If a profile in the chrome-mcp user data dir is signed in with Chrome sync on, the theme can sync to that account's other browsers; use `off` in that case.
+
 **Power-user install** (skips the bootstrap, writes the loader directly):
 ```bash
 curl -fsSL https://chrome-mcp.actuallyroy.com/install.sh | sh      # macOS / Linux

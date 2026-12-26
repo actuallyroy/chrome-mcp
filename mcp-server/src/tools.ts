@@ -1237,7 +1237,7 @@ export const tools: Tool[] = [
   {
     name: "launch_chrome",
     description:
-      "Explicitly launch Chrome with remote debugging enabled, using a dedicated profile at ~/ChromeMCP-Profile. Normally not needed — the first tool call auto-spawns Chrome if the debug port isn't up. First run creates an empty profile; sign into the sites you want to drive, and the session persists.",
+      "Explicitly launch Chrome with remote debugging enabled, using a dedicated profile at ~/ChromeMCP-Profile. Normally not needed — the first tool call auto-spawns Chrome if the debug port isn't up. First run creates an empty profile; sign into the sites you want to drive, and the session persists. The window frame is tinted orange so it is not mistaken for the user's everyday Chrome (CHROME_MCP_THEME_COLOR=\"r,g,b\" / \"#rrggbb\" to change, \"off\" to disable).",
     schema: z.object({
       headless: z.boolean().default(false),
       load_extensions: z
